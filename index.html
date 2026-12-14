@@ -354,6 +354,25 @@
                         <input type="number" id="teacher-pool-points-loss" value="1" min="0" class="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
                     </div>
                 </div>
+                <!-- Import des élèves de l'appel du Carnet de bord -->
+                <div id="carnet-import" class="hidden mb-6 p-4 bg-blue-50 border border-blue-200 rounded-xl">
+                    <h3 class="text-lg font-semibold text-blue-900 mb-1">Importer les élèves de l'appel</h3>
+                    <p id="carnet-import-title" class="text-sm text-blue-800 mb-3"></p>
+                    <div id="carnet-import-chips" class="flex flex-wrap gap-2 mb-3"></div>
+                    <div class="flex flex-wrap items-end gap-4 mb-3">
+                        <div>
+                            <label for="carnet-import-size" class="block text-xs font-medium text-slate-600 mb-1">Joueurs par poule</label>
+                            <select id="carnet-import-size" class="p-2 border border-slate-300 rounded-lg">
+                                <option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option>
+                            </select>
+                        </div>
+                        <label class="flex items-center gap-2 text-sm text-slate-700 pb-2"><input type="checkbox" id="carnet-import-shuffle" checked> Répartir au hasard</label>
+                        <button id="carnet-import-create" type="button" class="py-2 px-4 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition-colors">Créer les poules automatiquement</button>
+                    </div>
+                    <p class="text-xs text-slate-500">Touche un élève pour l'ajouter ou le retirer. L'objectif de matchs et le barème ci-dessus sont utilisés.</p>
+                    <p id="carnet-import-msg" class="text-sm font-medium text-blue-900 mt-2 min-h-[1.25rem]" role="status"></p>
+                </div>
+                <p id="carnet-import-hint" class="hidden text-xs text-slate-400 mb-4">Pour importer les élèves de l'appel, ouvre cette application depuis l'appel du Carnet de bord.</p>
                 <div id="teacher-pool-carnet-class-picker" class="hidden mb-4">
                     <label for="teacher-pool-carnet-class-select" class="block text-sm font-medium text-slate-600 mb-1">Classe du carnet (présents à l'appel)</label>
                     <select id="teacher-pool-carnet-class-select" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
@@ -1733,6 +1752,18 @@
             }
         }
 
+        // Objectif de matchs et barème saisis dans le formulaire ; null (avec message d'erreur) s'ils sont invalides.
+        function readPoolSettings() {
+            const target = parseInt(teacherPoolTargetInput.value, 10);
+            const winPoints = parseInt(teacherPoolPointsWinInput.value, 10);
+            const drawPoints = parseInt(teacherPoolPointsDrawInput.value, 10);
+            const lossPoints = parseInt(teacherPoolPointsLossInput.value, 10);
+            if (isNaN(target) || target < 1) { teacherPoolError.textContent = 'Objectif invalide.'; return null; }
+            const pointsInvalid = [winPoints, drawPoints, lossPoints].some(p => isNaN(p) || p < 0);
+            if (pointsInvalid || (winPoints === 0 && drawPoints === 0 && lossPoints === 0)) { teacherPoolError.textContent = 'Barème invalide.'; return null; }
+            return { target, points: { win: winPoints, draw: drawPoints, loss: lossPoints } };
+        }
+
         function addTeacherPool() {
             const name = teacherPoolNameInput.value.trim();
             const target = parseInt(teacherPoolTargetInput.value, 10);
@@ -1788,9 +1819,108 @@
             if (carnetClassId) { renderCarnetRosterPicker(); } else { updateTeacherPoolNameInputs(); }
         }
 
+        // --- IMPORT DES ÉLÈVES DE L'APPEL (carnet de bord) : poules créées automatiquement ---
+        const carnetImportSelected = new Set();
+
+        // Répartit n élèves en poules de 6 à 9 joueurs, au plus près de la taille souhaitée. null si impossible.
+        function splitSizes(n, preferred) {
+            let best = null;
+            for (let k = Math.ceil(n / 9); k <= Math.floor(n / 6); k++) {
+                if (k < 1) continue;
+                if (best === null || Math.abs(n / k - preferred) < Math.abs(n / best - preferred)) best = k;
+            }
+            if (best === null) return null;
+            const base = Math.floor(n / best), extra = n % best;
+            return Array.from({ length: best }, (_, i) => base + (i < extra ? 1 : 0));
+        }
+
+        function nextFreePoolName() {
+            let i = 1;
+            while (teacherPools.some(p => p.name === `Poule ${i}`)) i++;
+            return `Poule ${i}`;
+        }
+
+        function renderCarnetImport() {
+            const cls = carnetClasses[0];
+            const chips = document.getElementById('carnet-import-chips');
+            const students = cls.students.slice().sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+            document.getElementById('carnet-import-title').textContent =
+                `${cls.name} · ${new Date(carnetCtx.date + 'T12:00:00').toLocaleDateString('fr-FR')} · ${students.length} présent${students.length > 1 ? 's' : ''} à l'appel · ${carnetImportSelected.size} sélectionné${carnetImportSelected.size > 1 ? 's' : ''}`;
+            chips.replaceChildren(...students.map(student => {
+                const on = carnetImportSelected.has(student.id);
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                chip.setAttribute('aria-pressed', String(on));
+                chip.textContent = student.name + (student.excused ? ' (dispensé)' : '');
+                chip.className = 'px-3 py-2 rounded-full border text-sm font-medium transition-colors ' +
+                    (on ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-300 text-slate-600');
+                chip.onclick = () => {
+                    on ? carnetImportSelected.delete(student.id) : carnetImportSelected.add(student.id);
+                    document.getElementById('carnet-import-msg').textContent = '';
+                    renderCarnetImport();
+                };
+                return chip;
+            }));
+        }
+
+        function createPoolsFromCarnet() {
+            const message = document.getElementById('carnet-import-msg');
+            teacherPoolError.textContent = '';
+            const settings = readPoolSettings();
+            if (!settings) { message.textContent = teacherPoolError.textContent; return; }
+            const cls = carnetClasses[0];
+            let selected = cls.students.filter(s => carnetImportSelected.has(s.id));
+            const n = selected.length;
+            const sizes = splitSizes(n, parseInt(document.getElementById('carnet-import-size').value, 10));
+            if (!sizes) {
+                message.textContent = n < 6
+                    ? `${n} élève${n > 1 ? 's' : ''} sélectionné${n > 1 ? 's' : ''} : il en faut au moins 6.`
+                    : `${n} élèves ne se répartissent pas en poules de 6 à 9 joueurs : ajoute ou retire des élèves (par exemple 12 = 2 poules de 6).`;
+                return;
+            }
+            if (document.getElementById('carnet-import-shuffle').checked) {
+                selected = selected.slice();
+                for (let i = selected.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [selected[i], selected[j]] = [selected[j], selected[i]];
+                }
+            } else {
+                selected = selected.slice().sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+            }
+            if (new Set(selected.map(s => s.name)).size !== n) {
+                message.textContent = 'Deux élèves ont le même nom affiché : retire-en un pour créer les poules.';
+                return;
+            }
+            let offset = 0;
+            sizes.forEach(size => {
+                const group = selected.slice(offset, offset + size);
+                offset += size;
+                teacherPools.push({
+                    id: generatePoolId(),
+                    name: nextFreePoolName(),
+                    players: group.map(s => s.name),
+                    playerCarnetIds: group.map(s => s.id),
+                    carnetClassId: cls.id,
+                    target: settings.target,
+                    points: settings.points,
+                    results: null
+                });
+            });
+            saveTeacherPools();
+            renderTeacherPools();
+            message.textContent = `${sizes.length} poule${sizes.length > 1 ? 's' : ''} créée${sizes.length > 1 ? 's' : ''} (${sizes.join(', ')} joueurs). Elles sont listées dans « Mes poules ».`;
+        }
+
         // --- ÉLÈVES DU CARNET DE BORD (si l'app est ouverte dans le carnet) ---
         function initCarnetIntegration() {
-            if (!carnetCtx) return;
+            if (!carnetCtx) {
+                if (!carnetEmbedded) document.getElementById('carnet-import-hint').classList.remove('hidden');
+                return;
+            }
+            carnetClasses[0].students.forEach(s => { if (!s.excused) carnetImportSelected.add(s.id); });
+            document.getElementById('carnet-import').classList.remove('hidden');
+            document.getElementById('carnet-import-create').addEventListener('click', createPoolsFromCarnet);
+            renderCarnetImport();
             teacherPoolCarnetClassPicker.classList.remove('hidden');
             teacherPoolCarnetClassSelect.innerHTML = '<option value="">— Saisie manuelle —</option>' +
                 carnetClasses.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
