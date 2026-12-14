@@ -357,7 +357,9 @@
                 <!-- Import des élèves de l'appel du Carnet de bord -->
                 <div id="carnet-import" class="hidden mb-6 p-4 bg-blue-50 border border-blue-200 rounded-xl">
                     <h3 class="text-lg font-semibold text-blue-900 mb-1">Importer les élèves de l'appel</h3>
-                    <p id="carnet-import-title" class="text-sm text-blue-800 mb-3"></p>
+                    <p id="carnet-import-title" class="text-sm text-blue-800 mb-1"></p>
+                    <p id="carnet-import-warn" class="hidden text-xs font-medium text-amber-700 mb-2"></p>
+                    <button id="carnet-import-refresh" type="button" class="mb-3 py-1 px-3 text-sm border border-blue-300 rounded-lg text-blue-800 bg-white hover:bg-blue-100">↻ Actualiser l'appel</button>
                     <div id="carnet-import-chips" class="flex flex-wrap gap-2 mb-3"></div>
                     <div class="flex flex-wrap items-end gap-4 mb-3">
                         <div>
@@ -1844,8 +1846,14 @@
             const cls = carnetClasses[0];
             const chips = document.getElementById('carnet-import-chips');
             const students = cls.students.slice().sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+            const absents = cls.absentCount || 0;
             document.getElementById('carnet-import-title').textContent =
-                `${cls.name} · ${new Date(carnetCtx.date + 'T12:00:00').toLocaleDateString('fr-FR')} · ${students.length} présent${students.length > 1 ? 's' : ''} à l'appel · ${carnetImportSelected.size} sélectionné${carnetImportSelected.size > 1 ? 's' : ''}`;
+                `${cls.name} · ${new Date(carnetCtx.date + 'T12:00:00').toLocaleDateString('fr-FR')} · ${students.length} présent${students.length > 1 ? 's' : ''} à l'appel` +
+                (absents ? ` (${absents} absent${absents > 1 ? 's' : ''} exclu${absents > 1 ? 's' : ''})` : '') +
+                ` · ${carnetImportSelected.size} sélectionné${carnetImportSelected.size > 1 ? 's' : ''}`;
+            const warn = document.getElementById('carnet-import-warn');
+            warn.textContent = carnetCtx.attendanceSaved ? '' : "L'appel de cette date n'est pas encore enregistré dans le carnet : tous les élèves sont comptés présents. Marque les absents dans le carnet, puis touche « Actualiser l'appel ».";
+            warn.classList.toggle('hidden', carnetCtx.attendanceSaved);
             chips.replaceChildren(...students.map(student => {
                 const on = carnetImportSelected.has(student.id);
                 const chip = document.createElement('button');
@@ -1912,6 +1920,33 @@
         }
 
         // --- ÉLÈVES DU CARNET DE BORD (si l'app est ouverte dans le carnet) ---
+        // Seuls les élèves marqués présents dans le carnet sont gardés.
+        function applyCarnetContext(ctx) {
+            carnetCtx = ctx;
+            carnetClasses = [{
+                id: ctx.class.id,
+                name: ctx.class.name,
+                absentCount: ctx.students.filter(s => !s.present).length,
+                students: ctx.students.filter(s => s.present === true).map(s => ({ id: s.id, name: s.name, excused: s.excused }))
+            }];
+        }
+
+        // Relit l'appel dans le carnet (changements faits depuis l'ouverture de l'application).
+        function refreshCarnetContext(manual) {
+            if (!carnetEmbedded || !carnetCtx) return;
+            const message = document.getElementById('carnet-import-msg');
+            window.Carnet.context().then(ctx => {
+                const previous = new Set(carnetClasses[0].students.map(s => s.id));
+                applyCarnetContext(ctx);
+                const present = new Set(carnetClasses[0].students.map(s => s.id));
+                [...carnetImportSelected].forEach(id => { if (!present.has(id)) carnetImportSelected.delete(id); });
+                carnetClasses[0].students.forEach(s => { if (!previous.has(s.id) && !s.excused) carnetImportSelected.add(s.id); });
+                renderCarnetImport();
+                renderCarnetRosterPicker();
+                if (manual) message.textContent = 'Appel actualisé.';
+            }, error => { if (manual) message.textContent = `Carnet : ${error.message}`; });
+        }
+
         function initCarnetIntegration() {
             if (!carnetCtx) {
                 if (!carnetEmbedded) document.getElementById('carnet-import-hint').classList.remove('hidden');
@@ -1920,6 +1955,9 @@
             carnetClasses[0].students.forEach(s => { if (!s.excused) carnetImportSelected.add(s.id); });
             document.getElementById('carnet-import').classList.remove('hidden');
             document.getElementById('carnet-import-create').addEventListener('click', createPoolsFromCarnet);
+            document.getElementById('carnet-import-refresh').addEventListener('click', () => refreshCarnetContext(true));
+            document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshCarnetContext(false); });
+            window.addEventListener('focus', () => refreshCarnetContext(false));
             renderCarnetImport();
             teacherPoolCarnetClassPicker.classList.remove('hidden');
             teacherPoolCarnetClassSelect.innerHTML = '<option value="">— Saisie manuelle —</option>' +
@@ -2379,12 +2417,7 @@
             back.classList.remove('hidden');
             back.addEventListener('click', () => window.Carnet.close());
             window.Carnet.context().then(ctx => {
-                carnetCtx = ctx;
-                carnetClasses = [{
-                    id: ctx.class.id,
-                    name: ctx.class.name,
-                    students: ctx.students.filter(s => s.present).map(s => ({ id: s.id, name: s.name, excused: s.excused }))
-                }];
+                applyCarnetContext(ctx);
                 initApp();
             }, error => { setCarnetStatus(`Carnet : ${error.message}`, true); initApp(); });
         } else {
