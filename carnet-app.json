@@ -1,0 +1,11 @@
+{
+  "id": "poules-vb",
+  "name": "Poules tournantes VB",
+  "version": "1.0",
+  "icon": "🏐",
+  "description": "Crée des poules de volley avec les élèves présents à l'appel, récupère les résultats (QR ou saisie) ; classement et matchs de chaque élève sont enregistrés dans sa fiche.",
+  "activity": "Volley-ball",
+  "permissions": ["students", "results"],
+  "url": "https://VOTRE-ADRESSE-POULES.vercel.app/",
+  "camera": true
+}
