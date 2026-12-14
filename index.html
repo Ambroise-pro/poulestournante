@@ -710,6 +710,19 @@
 
         // --- GESTION DU RÔLE (ENSEIGNANT / ÉLÈVE) ---
         function initApp() {
+            // Lien d'une poule (QR scanné avec l'appareil photo du téléphone) : on entre directement comme élève.
+            if (!carnetEmbedded && location.hash.startsWith('#poule=')) {
+                const link = location.href;
+                history.replaceState(null, '', location.pathname + location.search);
+                let payload = null;
+                try { payload = JSON.parse(setupJsonFrom(link)); } catch (e) { /* lien invalide : écran normal */ }
+                if (payload && payload.t === 'setup') {
+                    chooseRole('student');
+                    const resume = currentPoolId === payload.id && allPlayers.length > 0; // déjà ouverte : on garde la progression
+                    if (!resume) applyPoolSetupPayload(link);
+                    return;
+                }
+            }
             const role = carnetEmbedded ? 'teacher' : localStorage.getItem('appRole_v1');
             if (role === 'teacher') {
                 appRole = 'teacher';
@@ -820,9 +833,26 @@
 
         // Applique le QR code "setup" scanné depuis la tablette de l'enseignant :
         // démarre directement le tournoi de la poule correspondante.
+        // Le QR de poule contient un lien (https://…/#poule=<données>) : l'élève peut le scanner avec l'appareil
+        // photo de son téléphone. Les anciens QR (JSON brut) restent acceptés.
+        function b64urlEncode(text) {
+            const bytes = new TextEncoder().encode(text);
+            let bin = ''; bytes.forEach(b => { bin += String.fromCharCode(b); });
+            return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        }
+        function b64urlDecode(text) {
+            const bin = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+            return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
+        }
+        function setupJsonFrom(raw) {
+            const marker = '#poule=';
+            const at = raw.indexOf(marker);
+            return at >= 0 ? b64urlDecode(raw.slice(at + marker.length).trim()) : raw;
+        }
+
         function applyPoolSetupPayload(raw) {
             let payload;
-            try { payload = JSON.parse(raw); } catch (e) { qrScanStatus.textContent = 'QR code invalide.'; return; }
+            try { payload = JSON.parse(setupJsonFrom(raw)); } catch (e) { qrScanStatus.textContent = 'QR code invalide.'; return; }
             if (!payload || payload.t !== 'setup' || !Array.isArray(payload.players) || !Array.isArray(payload.points)) {
                 qrScanStatus.textContent = "Ce QR code n'est pas un QR code de poule.";
                 return;
@@ -2124,7 +2154,8 @@
         function showPoolSetupQr(poolId) {
             const pool = teacherPools.find(p => p.id === poolId);
             if (!pool) return;
-            showQrCode(pool.name, `${pool.players.length} joueurs — à scanner par les élèves de cette poule`, buildPoolSetupPayload(pool));
+            const link = location.origin + location.pathname + '#poule=' + b64urlEncode(buildPoolSetupPayload(pool));
+            showQrCode(pool.name, `${pool.players.length} joueurs — les élèves scannent avec l'appareil photo de leur téléphone`, link);
         }
 
         // --- CÔTÉ ENSEIGNANT : SAISIE MANUELLE DES RÉSULTATS D'UNE POULE ---
