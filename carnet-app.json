@@ -5,7 +5,11 @@
   "icon": "🏐",
   "description": "Crée des poules de volley avec les élèves présents à l'appel, récupère les résultats (QR ou saisie) ; classement et matchs de chaque élève sont enregistrés dans sa fiche.",
   "activity": "Volley-ball",
-  "permissions": ["students", "results"],
+  "author": "Ambroise Le Pannérer",
+  "permissions": [
+    "students",
+    "results"
+  ],
   "url": "https://poulestournante.vercel.app/",
   "camera": true
 }

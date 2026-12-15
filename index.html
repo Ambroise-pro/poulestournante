@@ -361,17 +361,22 @@
                     <p id="carnet-import-warn" class="hidden text-xs font-medium text-amber-700 mb-2"></p>
                     <button id="carnet-import-refresh" type="button" class="mb-3 py-1 px-3 text-sm border border-blue-300 rounded-lg text-blue-800 bg-white hover:bg-blue-100">↻ Actualiser l'appel</button>
                     <div id="carnet-import-chips" class="flex flex-wrap gap-2 mb-3"></div>
-                    <div class="flex flex-wrap items-end gap-4 mb-3">
+                    <p class="text-xs text-slate-500 mb-2">Touche un élève ci-dessus pour l'exclure (ou l'inclure) de la répartition.</p>
+                    <div class="flex flex-wrap items-end gap-3 mb-3">
                         <div>
-                            <label for="carnet-import-size" class="block text-xs font-medium text-slate-600 mb-1">Joueurs par poule</label>
-                            <select id="carnet-import-size" class="p-2 border border-slate-300 rounded-lg">
-                                <option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option>
-                            </select>
+                            <label for="pool-board-count" class="block text-xs font-medium text-slate-600 mb-1">Nombre de poules</label>
+                            <div class="flex items-center gap-1">
+                                <button id="pool-board-minus" type="button" class="w-9 h-9 rounded-lg border border-slate-300 bg-white text-lg font-bold" aria-label="Une poule de moins">−</button>
+                                <input id="pool-board-count" type="number" min="1" max="12" value="2" class="w-16 p-2 text-center border border-slate-300 rounded-lg">
+                                <button id="pool-board-plus" type="button" class="w-9 h-9 rounded-lg border border-slate-300 bg-white text-lg font-bold" aria-label="Une poule de plus">+</button>
+                            </div>
                         </div>
-                        <label class="flex items-center gap-2 text-sm text-slate-700 pb-2"><input type="checkbox" id="carnet-import-shuffle" checked> Répartir au hasard</label>
-                        <button id="carnet-import-create" type="button" class="py-2 px-4 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition-colors">Créer les poules automatiquement</button>
+                        <button id="pool-board-shuffle" type="button" class="py-2 px-3 text-sm border border-blue-300 rounded-lg text-blue-800 bg-white hover:bg-blue-100">🎲 Répartir au hasard</button>
+                        <button id="pool-board-clear" type="button" class="py-2 px-3 text-sm border border-slate-300 rounded-lg text-slate-700 bg-white hover:bg-slate-100">Tout remettre à gauche</button>
                     </div>
-                    <p class="text-xs text-slate-500">Touche un élève pour l'ajouter ou le retirer. L'objectif de matchs et le barème ci-dessus sont utilisés.</p>
+                    <p class="text-xs text-slate-500 mb-2">Glisse chaque élève dans une poule (ou touche l'élève, puis la poule). Une poule compte de 6 à 9 joueurs. L'objectif de matchs et le barème ci-dessus sont utilisés.</p>
+                    <div id="pool-board" class="grid gap-3 mb-3" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))"></div>
+                    <button id="carnet-import-create" type="button" class="py-2 px-4 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition-colors">Créer ces poules</button>
                     <p id="carnet-import-msg" class="text-sm font-medium text-blue-900 mt-2 min-h-[1.25rem]" role="status"></p>
                 </div>
                 <p id="carnet-import-hint" class="hidden text-xs text-slate-400 mb-4">Pour importer les élèves de l'appel, ouvre cette application depuis l'appel du Carnet de bord.</p>
@@ -1854,18 +1859,6 @@
         // --- IMPORT DES ÉLÈVES DE L'APPEL (carnet de bord) : poules créées automatiquement ---
         const carnetImportSelected = new Set();
 
-        // Répartit n élèves en poules de 6 à 9 joueurs, au plus près de la taille souhaitée. null si impossible.
-        function splitSizes(n, preferred) {
-            let best = null;
-            for (let k = Math.ceil(n / 9); k <= Math.floor(n / 6); k++) {
-                if (k < 1) continue;
-                if (best === null || Math.abs(n / k - preferred) < Math.abs(n / best - preferred)) best = k;
-            }
-            if (best === null) return null;
-            const base = Math.floor(n / best), extra = n % best;
-            return Array.from({ length: best }, (_, i) => base + (i < extra ? 1 : 0));
-        }
-
         function nextFreePoolName() {
             let i = 1;
             while (teacherPools.some(p => p.name === `Poule ${i}`)) i++;
@@ -1899,6 +1892,147 @@
                 };
                 return chip;
             }));
+            renderPoolBoard();
+        }
+
+        // --- Composition des poules par glisser-déposer ---
+        const POOL_MIN = 6, POOL_MAX = 9;
+        let poolBoard = [[], []];          // poolBoard[i] = ids des élèves de la poule i+1
+        let poolPicked = null;             // élève touché (placement en deux touches)
+
+        const studentById = id => carnetClasses[0].students.find(s => s.id === id);
+        const poolBankIds = () => {
+            const placed = new Set(poolBoard.flat());
+            return carnetClasses[0].students
+                .filter(s => carnetImportSelected.has(s.id) && !placed.has(s.id))
+                .sort((a, b) => a.name.localeCompare(b.name, 'fr')).map(s => s.id);
+        };
+        // Retire des poules les élèves qui ne sont plus sélectionnés ou plus présents.
+        function cleanPoolBoard() {
+            poolBoard = poolBoard.map(ids => ids.filter(id => carnetImportSelected.has(id) && studentById(id)));
+        }
+
+        function setPoolCount(n) {
+            n = Math.max(1, Math.min(12, n || 1));
+            while (poolBoard.length < n) poolBoard.push([]);
+            poolBoard.length = n; // les élèves des poules supprimées retournent à gauche
+            document.getElementById('pool-board-count').value = n;
+            renderPoolBoard();
+        }
+
+        function movePoolStudent(id, target) {   // target : 'bank' ou index de poule
+            const message = document.getElementById('carnet-import-msg');
+            if (target !== 'bank' && poolBoard[target].length >= POOL_MAX && !poolBoard[target].includes(id)) {
+                message.textContent = `La poule ${target + 1} a déjà ${POOL_MAX} joueurs.`;
+                return;
+            }
+            poolBoard = poolBoard.map(ids => ids.filter(x => x !== id));
+            if (target !== 'bank') poolBoard[target].push(id);
+            poolPicked = null;
+            message.textContent = '';
+            renderPoolBoard();
+        }
+
+        function shufflePoolBoard() {
+            const ids = carnetClasses[0].students.filter(s => carnetImportSelected.has(s.id)).map(s => s.id);
+            for (let i = ids.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [ids[i], ids[j]] = [ids[j], ids[i]];
+            }
+            poolBoard = poolBoard.map(() => []);
+            ids.forEach((id, i) => poolBoard[i % poolBoard.length].push(id));
+            poolPicked = null;
+            document.getElementById('carnet-import-msg').textContent = '';
+            renderPoolBoard();
+        }
+
+        // Glisser-déposer au pointeur (souris, doigt, stylet) ; un simple toucher sélectionne l'élève.
+        function startPoolDrag(event, chip, id) {
+            if (event.button > 0) return;
+            const startX = event.clientX, startY = event.clientY;
+            let ghost = null;
+            let dragging = false;
+            const zoneAt = (x, y) => document.elementFromPoint(x, y)?.closest('[data-pool-zone]') || null;
+            const highlight = zone => document.querySelectorAll('[data-pool-zone]').forEach(z => z.classList.toggle('ring-2', z === zone));
+            const move = e => {
+                if (!dragging && Math.hypot(e.clientX - startX, e.clientY - startY) > 6) {
+                    dragging = true;
+                    ghost = chip.cloneNode(true);
+                    ghost.style.cssText = `position:fixed;z-index:1000;pointer-events:none;opacity:.9;width:${chip.offsetWidth}px;box-shadow:0 6px 16px rgba(0,0,0,.25);`;
+                    document.body.append(ghost);
+                    chip.style.opacity = '.35';
+                }
+                if (dragging) {
+                    ghost.style.left = `${e.clientX - ghost.offsetWidth / 2}px`;
+                    ghost.style.top = `${e.clientY - 18}px`;
+                    highlight(zoneAt(e.clientX, e.clientY));
+                }
+            };
+            const end = e => {
+                window.removeEventListener('pointermove', move);
+                window.removeEventListener('pointerup', end);
+                window.removeEventListener('pointercancel', end);
+                if (ghost) ghost.remove();
+                chip.style.opacity = '';
+                highlight(null);
+                if (dragging) {
+                    const zone = e.type === 'pointerup' ? zoneAt(e.clientX, e.clientY) : null;
+                    if (zone) movePoolStudent(id, zone.dataset.poolZone === 'bank' ? 'bank' : Number(zone.dataset.poolZone));
+                } else if (e.type === 'pointerup') {
+                    poolPicked = poolPicked === id ? null : id;
+                    renderPoolBoard();
+                }
+            };
+            window.addEventListener('pointermove', move);
+            window.addEventListener('pointerup', end);
+            window.addEventListener('pointercancel', end);
+        }
+
+        function renderPoolBoard() {
+            const board = document.getElementById('pool-board');
+            if (!board || !carnetClasses.length) return;
+            cleanPoolBoard();
+            const makeChip = id => {
+                const student = studentById(id);
+                const chip = document.createElement('div');
+                const picked = poolPicked === id;
+                chip.className = 'px-3 py-2 rounded-lg border text-sm font-medium select-none cursor-grab ' +
+                    (picked ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-300 text-slate-700');
+                chip.style.touchAction = 'none';
+                chip.textContent = student.name + (student.excused ? ' (dispensé)' : '');
+                chip.dataset.studentId = id;
+                chip.addEventListener('pointerdown', e => startPoolDrag(e, chip, id));
+                return chip;
+            };
+            const makeZone = (key, title, ids, state) => {
+                const zone = document.createElement('div');
+                zone.dataset.poolZone = key;
+                zone.className = 'p-2 rounded-xl border bg-white ' + (state === 'bad' ? 'border-red-300' : state === 'ok' ? 'border-green-400' : 'border-slate-200');
+                zone.style.minHeight = '110px';
+                const head = document.createElement('div');
+                head.className = 'text-sm font-semibold mb-2 ' + (state === 'bad' ? 'text-red-700' : state === 'ok' ? 'text-green-700' : 'text-slate-700');
+                head.textContent = title;
+                const list = document.createElement('div');
+                list.className = 'flex flex-col gap-1';
+                list.append(...ids.map(makeChip));
+                if (!ids.length) {
+                    const empty = document.createElement('p');
+                    empty.className = 'text-xs text-slate-400';
+                    empty.textContent = key === 'bank' ? 'Tous les élèves sont placés.' : 'Dépose des élèves ici';
+                    list.append(empty);
+                }
+                zone.append(head, list);
+                zone.addEventListener('click', event => {
+                    if (!poolPicked || event.target.closest('[data-student-id]')) return;
+                    movePoolStudent(poolPicked, key === 'bank' ? 'bank' : Number(key));
+                });
+                return zone;
+            };
+            const bank = poolBankIds();
+            board.replaceChildren(
+                makeZone('bank', `Élèves à placer (${bank.length})`, bank, null),
+                ...poolBoard.map((ids, i) => makeZone(String(i), `Poule ${i + 1} · ${ids.length} joueur${ids.length > 1 ? 's' : ''}`, ids,
+                    ids.length === 0 ? null : ids.length >= POOL_MIN && ids.length <= POOL_MAX ? 'ok' : 'bad')));
         }
 
         function createPoolsFromCarnet() {
@@ -1906,47 +2040,40 @@
             teacherPoolError.textContent = '';
             const settings = readPoolSettings();
             if (!settings) { message.textContent = teacherPoolError.textContent; return; }
-            const cls = carnetClasses[0];
-            let selected = cls.students.filter(s => carnetImportSelected.has(s.id));
-            const n = selected.length;
-            const sizes = splitSizes(n, parseInt(document.getElementById('carnet-import-size').value, 10));
-            if (!sizes) {
-                message.textContent = n < 6
-                    ? `${n} élève${n > 1 ? 's' : ''} sélectionné${n > 1 ? 's' : ''} : il en faut au moins 6.`
-                    : `${n} élèves ne se répartissent pas en poules de 6 à 9 joueurs : ajoute ou retire des élèves (par exemple 12 = 2 poules de 6).`;
+            cleanPoolBoard();
+            const groups = poolBoard.map((ids, i) => ({ index: i, ids })).filter(g => g.ids.length);
+            if (!groups.length) { message.textContent = 'Place d’abord des élèves dans les poules.'; return; }
+            const wrong = groups.find(g => g.ids.length < POOL_MIN || g.ids.length > POOL_MAX);
+            if (wrong) {
+                message.textContent = `La poule ${wrong.index + 1} a ${wrong.ids.length} joueur${wrong.ids.length > 1 ? 's' : ''} : il en faut de ${POOL_MIN} à ${POOL_MAX}.`;
                 return;
             }
-            if (document.getElementById('carnet-import-shuffle').checked) {
-                selected = selected.slice();
-                for (let i = selected.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [selected[i], selected[j]] = [selected[j], selected[i]];
-                }
-            } else {
-                selected = selected.slice().sort((a, b) => a.name.localeCompare(b.name, 'fr'));
-            }
-            if (new Set(selected.map(s => s.name)).size !== n) {
+            const names = groups.flatMap(g => g.ids.map(id => studentById(id).name));
+            if (new Set(names).size !== names.length) {
                 message.textContent = 'Deux élèves ont le même nom affiché : retire-en un pour créer les poules.';
                 return;
             }
-            let offset = 0;
-            sizes.forEach(size => {
-                const group = selected.slice(offset, offset + size);
-                offset += size;
+            const cls = carnetClasses[0];
+            groups.forEach(g => {
+                const students = g.ids.map(studentById);
                 teacherPools.push({
                     id: generatePoolId(),
                     name: nextFreePoolName(),
-                    players: group.map(s => s.name),
-                    playerCarnetIds: group.map(s => s.id),
+                    players: students.map(s => s.name),
+                    playerCarnetIds: students.map(s => s.id),
                     carnetClassId: cls.id,
                     target: settings.target,
                     points: settings.points,
                     results: null
                 });
             });
+            const left = poolBankIds().length;
+            poolBoard = poolBoard.map(() => []);
             saveTeacherPools();
             renderTeacherPools();
-            message.textContent = `${sizes.length} poule${sizes.length > 1 ? 's' : ''} créée${sizes.length > 1 ? 's' : ''} (${sizes.join(', ')} joueurs). Elles sont listées dans « Mes poules ».`;
+            renderPoolBoard();
+            message.textContent = `${groups.length} poule${groups.length > 1 ? 's' : ''} créée${groups.length > 1 ? 's' : ''} (${groups.map(g => g.ids.length).join(', ')} joueurs). Elles sont listées dans « Mes poules ».` +
+                (left ? ` ${left} élève${left > 1 ? 's' : ''} non placé${left > 1 ? 's' : ''}.` : '');
         }
 
         // --- ÉLÈVES DU CARNET DE BORD (si l'app est ouverte dans le carnet) ---
@@ -1985,6 +2112,12 @@
             carnetClasses[0].students.forEach(s => { if (!s.excused) carnetImportSelected.add(s.id); });
             document.getElementById('carnet-import').classList.remove('hidden');
             document.getElementById('carnet-import-create').addEventListener('click', createPoolsFromCarnet);
+            const countInput = document.getElementById('pool-board-count');
+            countInput.addEventListener('change', () => setPoolCount(parseInt(countInput.value, 10)));
+            document.getElementById('pool-board-minus').addEventListener('click', () => setPoolCount(poolBoard.length - 1));
+            document.getElementById('pool-board-plus').addEventListener('click', () => setPoolCount(poolBoard.length + 1));
+            document.getElementById('pool-board-shuffle').addEventListener('click', shufflePoolBoard);
+            document.getElementById('pool-board-clear').addEventListener('click', () => { poolBoard = poolBoard.map(() => []); poolPicked = null; renderPoolBoard(); });
             document.getElementById('carnet-import-refresh').addEventListener('click', () => refreshCarnetContext(true));
             document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshCarnetContext(false); });
             window.addEventListener('focus', () => refreshCarnetContext(false));
