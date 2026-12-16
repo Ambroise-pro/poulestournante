@@ -156,6 +156,12 @@
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                 <!-- Choix du nombre de joueurs -->
                 <div>
+                    <label for="team-size" class="block text-lg font-medium text-slate-700 mb-2">Joueurs par équipe</label>
+                    <select id="team-size" class="w-full p-3 mb-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                        <option value="3">Équipes de 3</option>
+                        <option value="4">Équipes de 4</option>
+                        <option value="5">Équipes de 5</option>
+                    </select>
                     <label for="player-count" class="block text-lg font-medium text-slate-700 mb-2">
                         1. Nombre de joueurs
                     </label>
@@ -321,10 +327,18 @@
             <!-- Création d'une poule -->
             <div class="mb-10 p-5 bg-indigo-50 rounded-xl">
                 <h2 class="text-xl font-semibold text-slate-800 mb-4">Créer une poule</h2>
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
                     <div>
                         <label for="teacher-pool-name" class="block text-sm font-medium text-slate-600 mb-1">Nom de la poule</label>
                         <input type="text" id="teacher-pool-name" placeholder="Ex. Poule 1" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                    </div>
+                    <div>
+                        <label for="teacher-pool-team-size" class="block text-sm font-medium text-slate-600 mb-1">Joueurs par équipe</label>
+                        <select id="teacher-pool-team-size" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                            <option value="3">Équipes de 3</option>
+                            <option value="4">Équipes de 4</option>
+                            <option value="5">Équipes de 5</option>
+                        </select>
                     </div>
                     <div>
                         <label for="teacher-pool-player-count" class="block text-sm font-medium text-slate-600 mb-1">Nombre de joueurs</label>
@@ -374,7 +388,7 @@
                         <button id="pool-board-shuffle" type="button" class="py-2 px-3 text-sm border border-blue-300 rounded-lg text-blue-800 bg-white hover:bg-blue-100">🎲 Répartir au hasard</button>
                         <button id="pool-board-clear" type="button" class="py-2 px-3 text-sm border border-slate-300 rounded-lg text-slate-700 bg-white hover:bg-slate-100">Tout remettre à gauche</button>
                     </div>
-                    <p class="text-xs text-slate-500 mb-2">Glisse chaque élève dans une poule (ou touche l'élève, puis la poule). Une poule compte de 6 à 9 joueurs. L'objectif de matchs et le barème ci-dessus sont utilisés.</p>
+                    <p class="text-xs text-slate-500 mb-2">Glisse chaque élève dans une poule (ou touche l'élève, puis la poule). Choisis le nombre de joueurs par équipe dans chaque poule (équipes de 3 : 6 à 9 joueurs ; de 4 : 8 à 11 ; de 5 : 10 à 13). L'objectif de matchs et le barème ci-dessus sont utilisés.</p>
                     <div id="pool-board" class="grid gap-3 mb-3" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))"></div>
                     <button id="carnet-import-create" type="button" class="py-2 px-4 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition-colors">Créer ces poules</button>
                     <p id="carnet-import-msg" class="text-sm font-medium text-blue-900 mt-2 min-h-[1.25rem]" role="status"></p>
@@ -512,6 +526,15 @@
         // --- VARIABLES GLOBALES ---
         let appRole = null; // 'teacher' | 'student'
         let allPlayers = [];
+        let teamSize = 3;   // joueurs par équipe (3, 4 ou 5) : une poule compte de 2×équipe à 2×équipe+3 joueurs
+        const TEAM_SIZES = [3, 4, 5];
+        const poolMin = size => size * 2, poolMax = size => size * 2 + 3;
+        function fillCountOptions(select, size) {
+            const keep = parseInt(select.value, 10);
+            select.innerHTML = '';
+            for (let n = poolMin(size); n <= poolMax(size); n++) select.add(new Option(`${n} Joueurs`, String(n)));
+            select.value = String(keep >= poolMin(size) && keep <= poolMax(size) ? keep : poolMin(size));
+        }
         let selectedMatchesForTournament = [];
         let MIN_MATCH_TARGET = 5;
         let pointsConfig = { win: 3, draw: 2, loss: 1 };
@@ -649,7 +672,7 @@
                 return;
             }
             try {
-                const state = { allPlayers, selectedMatchesForTournament, MIN_MATCH_TARGET, pointsConfig, currentPoolId, currentPoolName };
+                const state = { allPlayers, selectedMatchesForTournament, MIN_MATCH_TARGET, pointsConfig, currentPoolId, currentPoolName, teamSize };
                 localStorage.setItem('tournamentData_v7', JSON.stringify(state));
             } catch (e) { console.error(e); }
         }
@@ -668,6 +691,7 @@
                     selectedMatchesForTournament = state.selectedMatchesForTournament;
                     MIN_MATCH_TARGET = state.MIN_MATCH_TARGET;
                     pointsConfig = state.pointsConfig || pointsConfig;
+                    teamSize = TEAM_SIZES.includes(state.teamSize) ? state.teamSize : 3;
                     currentPoolId = state.currentPoolId || null;
                     currentPoolName = state.currentPoolName || '';
                     resumeBanner.classList.remove('hidden');
@@ -815,11 +839,12 @@
             showError('');
             currentPoolId = null;
             currentPoolName = '';
-            launchTournament(names, target, { win: winPoints, draw: drawPoints, loss: lossPoints });
+            launchTournament(names, target, { win: winPoints, draw: drawPoints, loss: lossPoints }, parseInt(document.getElementById('team-size').value, 10));
         }
 
         // Lance (ou relance via un QR de poule) un tournoi avec des joueurs/réglages donnés.
-        function launchTournament(names, target, points) {
+        function launchTournament(names, target, points, size = 3) {
+            teamSize = TEAM_SIZES.includes(size) ? size : 3;
             showScreen('main');
             generationInfo.textContent = '';
             dashboardContent.classList.remove('hidden');
@@ -868,7 +893,7 @@
             showError('');
             launchTournament(payload.players, payload.target, {
                 win: payload.points[0], draw: payload.points[1], loss: payload.points[2]
-            });
+            }, Number(payload.ts) || 3);
         }
 
         function showError(message) { setupError.textContent = message; }
@@ -884,7 +909,7 @@
         function generateAllPossibleMatches() {
             let generatedMatches = [];
             const matchSet = new Set(); 
-            const allPossibleTeams = getCombinations(allPlayers, 3).map(players => {
+            const allPossibleTeams = getCombinations(allPlayers, teamSize).map(players => {
                 const sortedPlayers = [...players].sort((a, b) => a.name.localeCompare(b.name));
                 return { players: sortedPlayers, id: sortedPlayers.map(p => p.name).join('-') };
             });
@@ -1846,6 +1871,7 @@
                 playerCarnetIds,
                 carnetClassId,
                 target,
+                teamSize: parseInt(document.getElementById('teacher-pool-team-size').value, 10) || 3,
                 points: { win: winPoints, draw: drawPoints, loss: lossPoints },
                 results: null
             });
@@ -1896,8 +1922,8 @@
         }
 
         // --- Composition des poules par glisser-déposer ---
-        const POOL_MIN = 6, POOL_MAX = 9;
-        let poolBoard = [[], []];          // poolBoard[i] = ids des élèves de la poule i+1
+        let poolBoard = [[], []];
+        let poolTeamSizes = [3, 3];        // joueurs par équipe de chaque poule          // poolBoard[i] = ids des élèves de la poule i+1
         let poolPicked = null;             // élève touché (placement en deux touches)
 
         const studentById = id => carnetClasses[0].students.find(s => s.id === id);
@@ -1914,16 +1940,16 @@
 
         function setPoolCount(n) {
             n = Math.max(1, Math.min(12, n || 1));
-            while (poolBoard.length < n) poolBoard.push([]);
-            poolBoard.length = n; // les élèves des poules supprimées retournent à gauche
+            while (poolBoard.length < n) { poolBoard.push([]); poolTeamSizes.push(poolTeamSizes[poolTeamSizes.length - 1] || 3); }
+            poolBoard.length = n; poolTeamSizes.length = n; // les élèves des poules supprimées retournent à gauche
             document.getElementById('pool-board-count').value = n;
             renderPoolBoard();
         }
 
         function movePoolStudent(id, target) {   // target : 'bank' ou index de poule
             const message = document.getElementById('carnet-import-msg');
-            if (target !== 'bank' && poolBoard[target].length >= POOL_MAX && !poolBoard[target].includes(id)) {
-                message.textContent = `La poule ${target + 1} a déjà ${POOL_MAX} joueurs.`;
+            if (target !== 'bank' && poolBoard[target].length >= poolMax(poolTeamSizes[target]) && !poolBoard[target].includes(id)) {
+                message.textContent = `La poule ${target + 1} a déjà ${poolMax(poolTeamSizes[target])} joueurs (équipes de ${poolTeamSizes[target]}).`;
                 return;
             }
             poolBoard = poolBoard.map(ids => ids.filter(x => x !== id));
@@ -2004,7 +2030,7 @@
                 chip.addEventListener('pointerdown', e => startPoolDrag(e, chip, id));
                 return chip;
             };
-            const makeZone = (key, title, ids, state) => {
+            const makeZone = (key, title, ids, state, sizeIndex) => {
                 const zone = document.createElement('div');
                 zone.dataset.poolZone = key;
                 zone.className = 'p-2 rounded-xl border bg-white ' + (state === 'bad' ? 'border-red-300' : state === 'ok' ? 'border-green-400' : 'border-slate-200');
@@ -2021,8 +2047,20 @@
                     empty.textContent = key === 'bank' ? 'Tous les élèves sont placés.' : 'Dépose des élèves ici';
                     list.append(empty);
                 }
-                zone.append(head, list);
+                zone.append(head);
+                if (sizeIndex !== undefined) {
+                    const pick = document.createElement('select');
+                    pick.className = 'w-full mb-2 p-1 text-xs border border-slate-300 rounded-lg bg-white';
+                    pick.setAttribute('aria-label', `Joueurs par équipe, poule ${sizeIndex + 1}`);
+                    TEAM_SIZES.forEach(n => pick.add(new Option(`Équipes de ${n} (${poolMin(n)} à ${poolMax(n)} joueurs)`, String(n))));
+                    pick.value = String(poolTeamSizes[sizeIndex]);
+                    pick.addEventListener('change', () => { poolTeamSizes[sizeIndex] = parseInt(pick.value, 10); renderPoolBoard(); });
+                    pick.addEventListener('pointerdown', e => e.stopPropagation());
+                    zone.append(pick);
+                }
+                zone.append(list);
                 zone.addEventListener('click', event => {
+                    if (event.target.closest('select')) return;
                     if (!poolPicked || event.target.closest('[data-student-id]')) return;
                     movePoolStudent(poolPicked, key === 'bank' ? 'bank' : Number(key));
                 });
@@ -2032,7 +2070,7 @@
             board.replaceChildren(
                 makeZone('bank', `Élèves à placer (${bank.length})`, bank, null),
                 ...poolBoard.map((ids, i) => makeZone(String(i), `Poule ${i + 1} · ${ids.length} joueur${ids.length > 1 ? 's' : ''}`, ids,
-                    ids.length === 0 ? null : ids.length >= POOL_MIN && ids.length <= POOL_MAX ? 'ok' : 'bad')));
+                    ids.length === 0 ? null : ids.length >= poolMin(poolTeamSizes[i]) && ids.length <= poolMax(poolTeamSizes[i]) ? 'ok' : 'bad', i)));
         }
 
         function createPoolsFromCarnet() {
@@ -2043,9 +2081,9 @@
             cleanPoolBoard();
             const groups = poolBoard.map((ids, i) => ({ index: i, ids })).filter(g => g.ids.length);
             if (!groups.length) { message.textContent = 'Place d’abord des élèves dans les poules.'; return; }
-            const wrong = groups.find(g => g.ids.length < POOL_MIN || g.ids.length > POOL_MAX);
+            const wrong = groups.find(g => g.ids.length < poolMin(poolTeamSizes[g.index]) || g.ids.length > poolMax(poolTeamSizes[g.index]));
             if (wrong) {
-                message.textContent = `La poule ${wrong.index + 1} a ${wrong.ids.length} joueur${wrong.ids.length > 1 ? 's' : ''} : il en faut de ${POOL_MIN} à ${POOL_MAX}.`;
+                message.textContent = `La poule ${wrong.index + 1} a ${wrong.ids.length} joueur${wrong.ids.length > 1 ? 's' : ''} : avec des équipes de ${poolTeamSizes[wrong.index]}, il en faut de ${poolMin(poolTeamSizes[wrong.index])} à ${poolMax(poolTeamSizes[wrong.index])}.`;
                 return;
             }
             const names = groups.flatMap(g => g.ids.map(id => studentById(id).name));
@@ -2062,6 +2100,7 @@
                     players: students.map(s => s.name),
                     playerCarnetIds: students.map(s => s.id),
                     carnetClassId: cls.id,
+                    teamSize: poolTeamSizes[g.index],
                     target: settings.target,
                     points: settings.points,
                     results: null
@@ -2243,7 +2282,7 @@
                 div.className = 'p-4 border border-slate-200 rounded-xl flex flex-col md:flex-row md:items-center md:justify-between gap-3';
                 div.innerHTML = `
                     <div>
-                        <p class="font-semibold text-slate-800">${escapeHtml(pool.name)} <span class="text-xs text-slate-400 font-normal">(${pool.players.length} joueurs)</span></p>
+                        <p class="font-semibold text-slate-800">${escapeHtml(pool.name)} <span class="text-xs text-slate-400 font-normal">(${pool.players.length} joueurs · équipes de ${pool.teamSize || 3})</span></p>
                         <ul class="flex flex-wrap gap-2 my-2">${pool.players.map(name => `<li class="px-3 py-1 rounded-full bg-indigo-50 text-indigo-900 text-base font-medium border border-indigo-100">${escapeHtml(name)}</li>`).join('')}</ul>
                         ${statusHtml}
                     </div>
@@ -2282,6 +2321,7 @@
                 name: pool.name,
                 players: pool.players,
                 target: pool.target,
+                ts: pool.teamSize || 3,
                 points: [pool.points.win, pool.points.draw, pool.points.loss]
             });
         }
@@ -2314,6 +2354,7 @@
             currentPoolId = pool.id;
             currentPoolName = pool.name;
             MIN_MATCH_TARGET = pool.target;
+            teamSize = TEAM_SIZES.includes(pool.teamSize) ? pool.teamSize : 3;
             pointsConfig = pool.points;
             justFinishedMatchId = null;
 
@@ -2376,6 +2417,7 @@
             if (!pool) return;
             if (!confirm('Recommencer les matchs de cette poule depuis le début ?')) return;
 
+            teamSize = TEAM_SIZES.includes(pool.teamSize) ? pool.teamSize : 3;
             allPlayers = pool.players.map(name => ({ name, matchResults: [] }));
             const allPossibleMatches = generateAllPossibleMatches();
             selectedMatchesForTournament = selectBalancedMatches(allPossibleMatches, allPlayers, MIN_MATCH_TARGET);
@@ -2512,6 +2554,7 @@
         showResultsQrButton.addEventListener('click', showResultsQrForTeacher);
 
         teacherPoolPlayerCountSelect.addEventListener('change', updateTeacherPoolNameInputs);
+        document.getElementById('teacher-pool-team-size').addEventListener('change', e => { fillCountOptions(teacherPoolPlayerCountSelect, parseInt(e.target.value, 10)); updateTeacherPoolNameInputs(); });
         teacherAddPoolButton.addEventListener('click', addTeacherPool);
         teacherScanResultsButton.addEventListener('click', () => openQrScanModal("Scanner les résultats d'une poule", applyPoolResultsPayload));
         teacherResetButton.addEventListener('click', resetTeacherApp);
@@ -2524,6 +2567,7 @@
         poolResultsModal.addEventListener('click', (e) => { if (e.target === poolResultsModal) closePoolResultsModal(); });
 
         playerCountSelect.addEventListener('change', updatePlayerInputs);
+        document.getElementById('team-size').addEventListener('change', e => { fillCountOptions(playerCountSelect, parseInt(e.target.value, 10)); updatePlayerInputs(); });
         startButton.addEventListener('click', startTournament);
         resetButton.addEventListener('click', resetApp);
         copyScoreboardButton.addEventListener('click', async () => {
