@@ -2072,6 +2072,7 @@
             saveTeacherPools();
             renderTeacherPools();
             renderPoolBoard();
+            teacherPoolsList.scrollIntoView({ behavior: 'smooth', block: 'start' });
             message.textContent = `${groups.length} poule${groups.length > 1 ? 's' : ''} créée${groups.length > 1 ? 's' : ''} (${groups.map(g => g.ids.length).join(', ')} joueurs). Elles sont listées dans « Mes poules ».` +
                 (left ? ` ${left} élève${left > 1 ? 's' : ''} non placé${left > 1 ? 's' : ''}.` : '');
         }
@@ -2243,6 +2244,7 @@
                 div.innerHTML = `
                     <div>
                         <p class="font-semibold text-slate-800">${escapeHtml(pool.name)} <span class="text-xs text-slate-400 font-normal">(${pool.players.length} joueurs)</span></p>
+                        <ul class="flex flex-wrap gap-2 my-2">${pool.players.map(name => `<li class="px-3 py-1 rounded-full bg-indigo-50 text-indigo-900 text-base font-medium border border-indigo-100">${escapeHtml(name)}</li>`).join('')}</ul>
                         ${statusHtml}
                     </div>
                     <div class="flex flex-wrap gap-2">
